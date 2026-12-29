@@ -1,0 +1,90 @@
+name: Trivy Air-Gap Demo
+
+on:
+  workflow_dispatch:
+    inputs:
+      max-db-age-days:
+        description: "Maximum age of the vulnerability DB in days"
+        type: number
+        default: 3
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    name: Online zone - build bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+        with:
+          persist-credentials: false
+      - name: Download Trivy and databases
+        run: |
+          bash scripts/install-trivy.sh bundle/bin
+          PATH="$PWD/bundle/bin:$PATH" bash scripts/load-trivy-db.sh bundle/cache
+      - name: Pack bundle
+        id: pack
+        run: |
+          tar -czf trivy-offline-bundle.tar.gz -C bundle bin cache/db cache/java-db cache/policy
+          ls -lh trivy-offline-bundle.tar.gz
+          echo "sha256=$(sha256sum trivy-offline-bundle.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      # Cache the bundle (> 1 GB) exceeds the artifact quota of private repos
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # 6.1.0
+        with:
+          path: trivy-offline-bundle.tar.gz
+          key: airgap-bundle-${{ github.run_id }}-${{ github.run_attempt }}
+
+  scan-offline:
+    name: Air gap - scan without network
+    needs: export
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+        with:
+          persist-credentials: false
+      - name: Provide sample project
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+        with:
+          repository: juice-shop/juice-shop
+          path: target
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # 6.1.0
+        with:
+          path: trivy-offline-bundle.tar.gz
+          key: airgap-bundle-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Verify integrity and unpack
+        env:
+          SHA256: ${{ needs.export.outputs.sha256 }}
+        run: |
+          echo "$SHA256  trivy-offline-bundle.tar.gz" | sha256sum -c -
+          mkdir bundle && tar -xzf trivy-offline-bundle.tar.gz -C bundle
+      - name: Check DB age
+        env:
+          MAX_DAYS: ${{ inputs.max-db-age-days }}
+        run: bash scripts/check-db-age.sh bundle/cache "$MAX_DAYS"
+      - name: check - network is really gone
+        run: |
+          curl -sS --max-time 10 -o /dev/null https://github.com
+          echo "Outside the namespace: network available"
+          if sudo unshare --net curl -sS --max-time 10 -o /dev/null https://github.com; then
+            echo "::error::Network reachable inside the namespace"; exit 1
+          fi
+          echo "Inside the namespace: no network"
+      - name: Scan without network
+        run: |
+          sudo unshare --net env PATH="$PWD/bundle/bin:$PATH" TRIVY_CACHE_DIR="$PWD/bundle/cache" \
+            GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" \
+            bash scripts/scan.sh fs target juice-shop-offline
+      - name: Upload reports as artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-airgap-report
+          path: reports/
+          retention-days: 30

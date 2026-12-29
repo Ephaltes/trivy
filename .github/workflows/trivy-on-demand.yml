@@ -1,0 +1,39 @@
+#  - manually: enter the URL of a Git repository or a ZIP file
+#  - automatically: commit a ZIP file to uploads/
+name: Trivy On-Demand
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Git repository or ZIP file (ends with .zip)"
+        type: string
+        required: true
+  push:
+    branches: [main]
+    paths: ["uploads/*.zip"]
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/trivy-setup
+      - name: Scan and report
+        run: |
+          url=$(jq -r '.inputs.url // ""' "$GITHUB_EVENT_PATH")
+          bash scripts/scan-on-demand.sh "$url"
+      - name: Upload reports as artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # 7.0.2
+        with:
+          name: trivy-on-demand
+          path: reports/
+          retention-days: 30

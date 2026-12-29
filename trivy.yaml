@@ -1,0 +1,6 @@
+# global for all workflows
+scan:
+  disable-telemetry: true
+  skip-version-check: true
+db:
+  no-progress: true

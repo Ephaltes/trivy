@@ -1,0 +1,114 @@
+# scans open-webui, n8n and juice-shop: the source code and the container image of each.
+name: Trivy Security Scan
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/**", "scripts/**", "trivy.yaml"]
+
+permissions:
+  contents: read
+
+jobs:
+  prepare-db:
+    name: Download databases
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/trivy-setup
+
+  scan:
+    name: Scan ${{ matrix.name }}
+    needs: prepare-db
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # fs
+          - { name: open-webui, kind: fs, checkout: open-webui/open-webui, target: target }
+          - { name: n8n, kind: fs, checkout: n8n-io/n8n, target: target }
+          # repo
+          - { name: juice-shop, kind: repo, target: "https://github.com/juice-shop/juice-shop" }
+          # image
+          - { name: open-webui-image, kind: image, target: "ghcr.io/open-webui/open-webui:main" }
+          - { name: n8n-image, kind: image, target: "docker.io/n8nio/n8n:latest" }
+          - { name: juice-shop-image, kind: image, target: "docker.io/bkimminich/juice-shop:latest" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out target repository
+        if: matrix.checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+        with:
+          repository: ${{ matrix.checkout }}
+          path: target
+          persist-credentials: false
+      - uses: ./.github/actions/trivy-setup
+      # same script as for local scans: runs Trivy and creates the report
+      - name: Scan and report
+        run: bash scripts/scan.sh ${{ matrix.kind }} "${{ matrix.target }}" ${{ matrix.name }}
+      # the official trivy-action instead of scan.sh.
+      # replace the step "Scan and report" with these three steps:
+      # - run: mkdir -p reports
+      # - name: Trivy scan
+      #   uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+      #   with:
+      #     scan-type: ${{ matrix.kind }}
+      #     scan-ref: ${{ matrix.target }}
+      #     scanners: ${{ matrix.kind == 'image' && 'vuln,secret' || 'vuln,secret,misconfig' }}
+      #     format: json
+      #     output: reports/${{ matrix.name }}.json
+      #     timeout: 30m
+      #     # Trivy and the databases are already provided by trivy-setup
+      #     skip-setup-trivy: true
+      #     cache: false
+      #     cache-dir: ${{ env.TRIVY_CACHE_DIR }}
+      #   env: # do not download anything; the action has no inputs for these
+      #     TRIVY_SKIP_DB_UPDATE: true
+      #     TRIVY_SKIP_JAVA_DB_UPDATE: true
+      #     TRIVY_SKIP_CHECK_UPDATE: true
+      #     TRIVY_OFFLINE_SCAN: true
+      #     TRIVY_IMAGE_SRC: remote # image directly from the registry, without Docker
+      # - name: Report
+      #   run: bash scripts/report.sh ${{ matrix.name }}
+      - name: Upload reports as artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # 7.0.2
+        with:
+          name: trivy-${{ matrix.name }}
+          path: reports/
+          retention-days: 30
+
+  summary:
+    name: Summary
+    needs: scan
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # 8.0.2
+        with:
+          pattern: trivy-*
+          path: reports
+          merge-multiple: true
+      - name: Combined CSV and overview
+        run: |
+          shopt -s nullglob # without reports: clear message instead of FileNotFoundError
+          python3 scripts/trivy_summary.py --csv scan-results-all.csv \
+            --critical-csv scan-results-critical.csv reports/*.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # 7.0.2
+        with:
+          name: scan-summary
+          path: scan-results-*.csv
+          if-no-files-found: error
+          retention-days: 90
