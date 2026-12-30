@@ -1,0 +1,17 @@
+# Proposal for internal pipelines in an isolated network. Not used by the demo workflows.
+# Usage: trivy fs --config trivy-internal.yaml .
+# The registry addresses are placeholders for the internal registry.
+scan:
+  scanners: [vuln, secret, misconfig]
+  offline: true
+  disable-telemetry: true
+  skip-version-check: true
+
+db:
+  repository:
+    - registry.internal.example/security/trivy-db:2
+  java-repository:
+    - registry.internal.example/security/trivy-java-db:1
+
+misconfiguration:
+  checks-bundle-repository: registry.internal.example/security/trivy-checks:2

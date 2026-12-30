@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs Trivy without a third-party action (air-gap bundle, local use on Linux)
-# The download is verified against the SHA256 stored here, not against the checksums.txt of
+# The download is verified against the SHA256 stored here, not against the checksums.txt
 #   $1                    target directory (default: ~/.local/bin)
 #   TRIVY_DOWNLOAD_BASE   alternative source, e.g. https://artifactory.internal/trivy in an air gap
 set -euo pipefail

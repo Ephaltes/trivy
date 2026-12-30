@@ -32,7 +32,7 @@ jobs:
           tar -czf trivy-offline-bundle.tar.gz -C bundle bin cache/db cache/java-db cache/policy
           ls -lh trivy-offline-bundle.tar.gz
           echo "sha256=$(sha256sum trivy-offline-bundle.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      # Cache the bundle (> 1 GB) exceeds the artifact quota of private repos
+      # workaround the bundle (> 1 GB) exceeds the artifact quota of private repos
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # 6.1.0
         with:
           path: trivy-offline-bundle.tar.gz
